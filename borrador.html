@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>CTP Cañas — Verificación de Ingreso</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root { --ok:#16a34a; --bad:#dc2626; --muted:#6b7280; --bg:#f8fafc; --pri:#0ea5e9; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, Arial, sans-serif; background: var(--bg); color:#0f172a; }
+    header { background: var(--pri); color:#fff; padding:14px 18px; }
+    h1 { margin:0; font-size: 20px; }
+    main { max-width: 900px; margin: 20px auto; padding: 0 14px 40px; }
+    .tabs { display:flex; gap:8px; margin:16px 0; }
+    .tabs button { padding:10px 14px; border:1px solid #cbd5e1; background:#fff; cursor:pointer; border-radius:8px; }
+    .tabs button.active { background:var(--pri); color:#fff; border-color:var(--pri); }
+    section { display:none; background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:16px; }
+    label { display:block; font-size:13px; color:#334155; margin-bottom:6px; }
+    input[type="text"], input[type="email"], input[type="password"] {
+      width:100%; padding:12px; border:1px solid #cbd5e1; border-radius:10px; font-size:16px;
+    }
+    .row { display:flex; gap:12px; flex-wrap:wrap; }
+    .col { flex:1 1 280px; }
+    .big { font-size:24px; padding:14px; }
+    .btn { padding:10px 14px; border:1px solid #cbd5e1; background:#fff; border-radius:10px; cursor:pointer; }
+    .btn.primary { background:var(--pri); color:#fff; border-color:var(--pri); }
+    .center { text-align:center; }
+    .result { margin-top:14px; border-radius:14px; border:1px solid #e5e7eb; padding:20px; font-size:22px; }
+    .result.ok   { border-color:#86efac; background:#f0fdf4; color:#14532d; }
+    .result.bad  { border-color:#fecaca; background:#fef2f2; color:#7f1d1d; }
+    .muted { color: var(--muted); font-size:13px; }
+    table { width:100%; border-collapse: collapse; font-size:14px; margin-top:10px; }
+    th, td { border:1px solid #e5e7eb; padding:8px; text-align:left; }
+    th { background:#f1f5f9; }
+    .pill { display:inline-block; padding:4px 8px; border-radius:999px; font-size:12px; }
+    .pill.ok  { background:#dcfce7; color:#166534; }
+    .pill.bad { background:#fee2e2; color:#991b1b; }
+    .footer { margin-top:14px; color:#475569; font-size:12px; }
+  </style>
+
+  <!-- Firebase compat (Auth + Firestore) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.3/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.3/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.3/firebase-firestore-compat.js"></script>
+</head>
+<body>
+<header><h1>CTP Cañas — Verificación de Ingreso</h1></header>
+
+<main>
+  <div class="tabs">
+    <button id="tab-ver" class="active">Verificar</button>
+    <button id="tab-admin">Administrador</button>
+    <span id="who" class="muted" style="margin-left:auto;"></span>
+  </div>
+
+  <!-- VERIFICACIÓN (pública, sin login) -->
+  <section id="sec-ver" style="display:block;">
+    <div class="row">
+      <div class="col">
+        <label>Ingrese el código alfanumérico (ej: J5RT8RT)</label>
+        <input id="inpCodeVerify" class="big" type="text" placeholder="J5RT8RT" autocomplete="off" />
+      </div>
+      <div class="col" style="align-self:end;">
+        <button class="btn primary big" onclick="verifyCode()">Verificar</button>
+      </div>
+    </div>
+
+    <div id="verResult" class="result center">
+      <div class="muted">Aún no se verificó ningún código.</div>
+    </div>
+
+    <div class="footer">
+      <strong>Cómo funciona:</strong> Comparamos el código con la colección <code>autorizados</code>.
+      Si existe y está <em>habilitado</em>, el ingreso es <strong>ACEPTADO</strong>; si no, es <strong>DENEGADO</strong>.
+    </div>
+  </section>
+
+  <!-- ADMIN (solo email+password del administrador) -->
+  <section id="sec-admin">
+    <div id="gate">
+      <p class="muted">Inicia sesión como <strong>Administrador</strong>.</p>
+      <div class="row">
+        <div class="col">
+          <label>Correo administrador</label>
+          <input type="email" id="adminEmail" placeholder="admin@ctp-canas.cr" />
+        </div>
+        <div class="col">
+          <label>Contraseña</label>
+          <input type="password" id="adminPass" placeholder="••••••••" />
+        </div>
+      </div>
+      <div style="margin-top:10px;">
+        <button class="btn primary" onclick="adminLogin()">Entrar</button>
+      </div>
+    </div>
+
+    <div id="panel" style="display:none;">
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:10px;">
+        <button class="btn" onclick="adminLogout()">Cerrar sesión</button>
+        <span class="muted">Sesión de administrador activa.</span>
+      </div>
+
+      <h3>Agregar/actualizar autorizado</h3>
+      <div class="row">
+        <div class="col">
+          <label>Código (solo A–Z y 0–9)</label>
+          <input id="inpCode" type="text" placeholder="J5RT8RT" />
+        </div>
+        <div class="col">
+          <label>Nombre</label>
+          <input id="inpNombre" type="text" placeholder="Nombre del estudiante" />
+        </div>
+      </div>
+      <div style="margin-top:10px;">
+        <button class="btn primary" onclick="addAutorizado()">Guardar autorizado</button>
+      </div>
+
+      <h3 style="margin-top:22px;">Autorizados</h3>
+      <table id="tablaAut">
+        <thead><tr><th>Código</th><th>Nombre</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <h3 style="margin-top:22px;">Últimos ingresos</h3>
+      <table id="tablaLogs">
+        <thead><tr><th>Fecha/Hora</th><th>Código</th><th>Nombre</th><th>Resultado</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="footer center">© CTP Cañas</div>
+</main>
+
+<script>
+/* =================== Firebase =================== */
+// Pega tu configuración:
+const firebaseConfig = {
+  // apiKey: "XXXX",
+  // authDomain: "XXXX.firebaseapp.com",
+  // projectId: "XXXX",
+  // storageBucket: "XXXX.appspot.com",
+  // messagingSenderId: "XXXX",
+  // appId: "XXXX"
+};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db   = firebase.firestore();
+
+/* =============== Solo este correo es admin =============== */
+const ADMIN_EMAIL = 'admin@ctp-canas.cr'; // cámbialo por el correo real del admin
+
+/* =================== UI / Tabs =================== */
+const tabVer   = document.getElementById('tab-ver');
+const tabAdmin = document.getElementById('tab-admin');
+const secVer   = document.getElementById('sec-ver');
+const secAdmin = document.getElementById('sec-admin');
+const who      = document.getElementById('who');
+
+tabVer.onclick   = () => setTab('ver');
+tabAdmin.onclick = () => setTab('admin');
+
+function setTab(which) {
+  if (which === 'ver') {
+    tabVer.classList.add('active'); tabAdmin.classList.remove('active');
+    secVer.style.display = 'block'; secAdmin.style.display = 'none';
+  } else {
+    tabAdmin.classList.add('active'); tabVer.classList.remove('active');
+    secAdmin.style.display = 'block'; secVer.style.display = 'none';
+  }
+}
+
+/* =================== Normalización / Validación =================== */
+const CODE_REGEX = /^[A-Z0-9]{4,32}$/; // ajusta largo
+
+function normalizeCode(raw) {
+  return (raw || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+function assertCodeOrThrow(raw) {
+  const code = normalizeCode(raw);
+  if (!CODE_REGEX.test(code)) throw new Error('Código inválido (solo A–Z y 0–9, 4–32).');
+  return code;
+}
+
+/* =================== Verificación pública =================== */
+const verResult = document.getElementById('verResult');
+
+function showResult(ok, text, sub='') {
+  verResult.className = 'result center ' + (ok ? 'ok' : 'bad');
+  verResult.innerHTML = `<div style="font-weight:700; font-size:28px;">${ok ? 'ACEPTADO' : 'DENEGADO'}</div>
+    <div style="margin-top:6px;">${text}</div>
+    ${sub ? `<div class="muted" style="margin-top:6px;">${sub}</div>` : ''}`;
+}
+
+async function verifyCode() {
+  let raw = document.getElementById('inpCodeVerify').value;
+  let code;
+  try { code = assertCodeOrThrow(raw); }
+  catch(e){ showResult(false, 'Código inválido.', e.message); return; }
+
+  try {
+    const doc = await db.collection('autorizados').doc(code).get();
+    if (!doc.exists) {
+      showResult(false, `Código: ${code}`, 'No está registrado como autorizado.');
+      await safeLog({code, nombre:null, result:'denegado'});
+      return;
+    }
+    const d = doc.data()||{};
+    const ok = (d.habilitado !== false);
+    showResult(ok, `Código: ${code} — ${d.nombre||''}`, ok ? '' : 'El código está inactivo.');
+    await safeLog({code, nombre: d.nombre||null, result: ok?'permitido':'denegado'});
+  } catch (err) {
+    verResult.className = 'result center';
+    verResult.innerHTML = `<div><strong>Error</strong></div><div class="muted">${err && err.message ? err.message : err}</div>`;
+  }
+}
+
+async function safeLog(entry) {
+  try {
+    await db.collection('ingresos').add({
+      ...entry,
+      ts: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  } catch {}
+}
+
+/* =================== Admin =================== */
+const gate  = document.getElementById('gate');
+const panel = document.getElementById('panel');
+
+function adminLogin() {
+  const email = document.getElementById('adminEmail').value.trim();
+  const pass  = document.getElementById('adminPass').value;
+  if (!email || !pass) return alert('Completa correo y contraseña.');
+  auth.signInWithEmailAndPassword(email, pass)
+    .catch(e => alert('Error al iniciar sesión: ' + (e && e.message ? e.message : e)));
+}
+function adminLogout(){ auth.signOut().catch(()=>{}); }
+
+auth.onAuthStateChanged(u => {
+  const isAdmin = !!(u && u.email === ADMIN_EMAIL);
+  who.textContent = u?.email ? `Sesión: ${u.email}` : 'Sesión pública';
+  gate.style.display  = isAdmin ? 'none'  : 'block';
+  panel.style.display = isAdmin ? 'block' : 'none';
+  if (isAdmin) { startAutorizados(); startLogs(); }
+  else { stopAutorizados(); stopLogs(); }
+});
+
+/* === CRUD Autorizados === */
+let unsubAut = null, unsubLogs = null;
+
+function startAutorizados() {
+  if (unsubAut) unsubAut();
+  unsubAut = db.collection('autorizados')
+    .orderBy(firebase.firestore.FieldPath.documentId())
+    .onSnapshot(snap => {
+      const tbody = document.querySelector('#tablaAut tbody');
+      tbody.innerHTML = '';
+      snap.forEach(doc => {
+        const d = doc.data()||{};
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${doc.id}</td>
+          <td>${d.nombre||''}</td>
+          <td>${d.habilitado===false ? '<span class="pill bad">Inactivo</span>' : '<span class="pill ok">Activo</span>'}</td>
+          <td>
+            <button class="btn" onclick="toggleHab('${doc.id}', ${d.habilitado===false?'true':'false'})">
+              ${d.habilitado===false ? 'Activar' : 'Desactivar'}
+            </button>
+            <button class="btn" style="color:#b91c1c" onclick="delAut('${doc.id}')">Eliminar</button>
+          </td>`;
+        tbody.appendChild(tr);
+      });
+    }, console.error);
+}
+function stopAutorizados(){ if (unsubAut) { unsubAut(); unsubAut=null; } }
+
+async function addAutorizado() {
+  try {
+    const code = assertCodeOrThrow(document.getElementById('inpCode').value);
+    const nombre = document.getElementById('inpNombre').value.trim();
+    await db.collection('autorizados').doc(code).set({ nombre: nombre||'', habilitado:true }, { merge:true });
+    document.getElementById('inpCode').value = '';
+    document.getElementById('inpNombre').value = '';
+    alert('Autorizado guardado.');
+  } catch(e) { alert(e.message || e); }
+}
+async function toggleHab(code, value) {
+  await db.collection('autorizados').doc(code).set({habilitado:value},{merge:true});
+}
+async function delAut(code) {
+  if (!confirm('¿Eliminar este autorizado?')) return;
+  await db.collection('autorizados').doc(code).delete();
+}
+
+/* === Logs === */
+function startLogs() {
+  if (unsubLogs) unsubLogs();
+  unsubLogs = db.collection('ingresos').orderBy('ts','desc').limit(50)
+    .onSnapshot(snap => {
+      const tbody = document.querySelector('#tablaLogs tbody');
+      tbody.innerHTML = '';
+      snap.forEach(doc => {
+        const d = doc.data()||{};
+        const f = d.ts && d.ts.toDate ? d.ts.toDate().toLocaleString() : '—';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${f}</td><td>${d.code||''}</td><td>${d.nombre||''}</td><td>${d.result||''}</td>`;
+        tbody.appendChild(tr);
+      });
+    }, console.error);
+}
+function stopLogs(){ if (unsubLogs) { unsubLogs(); unsubLogs=null; } }
+
+/* ============== UX: Enter para verificar ============== */
+document.getElementById('inpCodeVerify').addEventListener('keydown', (e)=>{
+  if (e.key === 'Enter') verifyCode();
+});
+
+/* ============== Inicio: pestaña Verificar ============== */
+setTab('ver');
+</script>
+
+<!--
+==================== Reglas Firestore sugeridas ====================
+Si NO quieres login para verificación:
+  - Lectura pública de 'autorizados' (necesaria para verificar).
+  - Escritura pública de 'ingresos' (solo crear).
+  - Escritura de 'autorizados' SOLO si está autenticado y es el ADMIN_EMAIL.
+Ajusta el dominio del auth y/o usa Custom Claims si prefieres.
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Colección de autorizados: lectura pública; escritura solo admin.
+    match /autorizados/{code} {
+      allow read: if true;
+      allow create, update, delete: if request.auth != null
+        && request.auth.token.email == 'admin@ctp-canas.cr';
+    }
+
+    // Logs de ingresos: permitir crear desde cualquiera (o restringe por IP/AppCheck).
+    match /ingresos/{docId} {
+      allow read: if request.auth != null && request.auth.token.email == 'admin@ctp-canas.cr';
+      allow create: if true
+        && request.resource.data.keys().hasAll(['code','result','ts'])
+        && request.resource.data.code is string
+        && request.resource.data.result in ['permitido','denegado', 'error'];
+      allow update, delete: if false;
+    }
+
+    // Negar todo lo demás
+    match /{document=**} { allow read, write: if false; }
+  }
+}
+====================================================================
+-->
+</body>
+</html>
